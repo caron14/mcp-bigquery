@@ -683,10 +683,12 @@ class TestTruncationAndFiltering:
 class TestStreamlinedTools:
     @pytest.mark.asyncio
     async def test_single_dry_run_without_aliases(self):
+        import importlib
         from types import SimpleNamespace
 
+        server_module = importlib.import_module("mcp_bigquery.server")
         set_config(Config(project_id="test-project", cost_warn_usd=1))
-        with patch("mcp_bigquery.server.get_bigquery_client") as get:
+        with patch.object(server_module, "get_bigquery_client") as get:
             client = get.return_value
             client.query.return_value = SimpleNamespace(
                 total_bytes_processed=2**40,
