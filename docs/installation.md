@@ -1,261 +1,64 @@
 # Installation & Setup
 
-## Prerequisites
+Start with the [quick start](quickstart.md) for demo setup or
+[authentication](authentication.md) for real BigQuery access.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for `uvx`,
+or use pipx or pip with Python 3.10 or later.
 
-- **Python**: 3.10 or higher
-- **Google Cloud SDK**: Required for authentication
-- **BigQuery API**: Must be enabled in your GCP project
-
-## Installation
-
-### From PyPI (Recommended)
+## Install methods
 
 ```bash
+# Verify the uvx entry point
+uvx mcp-bigquery --version
+
+# pipx
+pipx install mcp-bigquery
+
+# pip
 pip install mcp-bigquery
 ```
 
-Or with uv:
-```bash
-uv pip install mcp-bigquery
-```
+From source (development): `pip install -e ".[dev]"`.
 
-### From Source
+## Logging controls
 
-```bash
-git clone https://github.com/caron14/mcp-bigquery.git
-cd mcp-bigquery
-pip install -e ".[dev]"
-```
-
-### Verify Installation
+Logs go to **stderr** (stdout is reserved for the MCP protocol):
 
 ```bash
-# Check version
-mcp-bigquery --version
-
-# Test server start
-python -m mcp_bigquery
-```
-
-## Logging & Output Controls (v0.4.2)
-
-The CLI now exposes unified logging controls backed by `mcp_bigquery.logging_config`. Logs default to `WARNING` on stderr so stdout stays clean for tool responses.
-
-```bash
-# Increase or decrease verbosity
-mcp-bigquery --verbose          # INFO on stderr
+mcp-bigquery -v                 # INFO
 mcp-bigquery -vv                # DEBUG
-mcp-bigquery --quiet            # ERROR
-mcp-bigquery --log-level=INFO   # Explicit override
-
-# Structured output
-mcp-bigquery --json-logs        # Emit JSON lines
+mcp-bigquery -q                 # ERROR, hides the terminal hint
+mcp-bigquery --log-level=INFO   # explicit override
+mcp-bigquery --json-logs        # structured JSON logs
+MCP_BQ_LOG_FILE=/path/to/log.txt mcp-bigquery   # also write logs to a file
 ```
 
-Combine these flags with `LOG_LEVEL=DEBUG` in your environment when diagnosing CLI integrations.
+Host launches are quiet by default. A terminal launch prints a short hint
+while waiting for an MCP client. Use `-v` to see startup details.
 
-## Authentication
+## Configuration reference
 
-### Quick Setup (Local Development)
+| Variable | Default | Notes |
+|---|---|---|
+| `BQ_PROJECT` / `GOOGLE_CLOUD_PROJECT` | ADC default | Precedence: env > `.env` > default |
+| `BQ_LOCATION` | dataset default | e.g. `asia-northeast1` |
+| `SAFE_PRICE_PER_TIB` | `5.0` | Cost-estimate unit price |
+| `MCP_BQ_COST_WARN_USD` | unset | Warn above this estimate |
+| `MCP_BQ_ENABLE_PREVIEW` | `false` | Opt-in for `bq_preview_table` |
+| `MCP_BQ_DEMO` | `false` | Offline sample data |
+| `MCP_BQ_LOG_FILE` | unset | Log file path |
+| `LOG_LEVEL` | `WARNING` | Combine with `-v/-q` flags |
 
-```bash
-# Login with your Google account
-gcloud auth application-default login
+The working directory's `.env` can set only the project, location, price and
+cost warning threshold. These override the same settings in
+`~/.config/mcp-bigquery/.env`. Process environment variables take priority over both.
 
-# Set default project
-gcloud config set project YOUR_PROJECT_ID
+Set preview, credentials, demo mode and logging in your MCP host environment
+or in `~/.config/mcp-bigquery/.env`. Relative paths in that file resolve from
+its directory. For a complete template see `.env.example`.
 
-# Verify authentication
-gcloud auth application-default print-access-token
-```
+## Next steps
 
-### Service Account (Production)
-
-```bash
-# Create service account
-gcloud iam service-accounts create mcp-bigquery \
-  --display-name="MCP BigQuery Service Account"
-
-# Grant permissions
-gcloud projects add-iam-policy-binding YOUR_PROJECT_ID \
-  --member="serviceAccount:mcp-bigquery@YOUR_PROJECT_ID.iam.gserviceaccount.com" \
-  --role="roles/bigquery.jobUser"
-
-# Generate key file
-gcloud iam service-accounts keys create key.json \
-  --iam-account="mcp-bigquery@YOUR_PROJECT_ID.iam.gserviceaccount.com"
-
-# Use the key
-export GOOGLE_APPLICATION_CREDENTIALS="/path/to/key.json"
-```
-
-### Required Permissions
-
-MCP BigQuery needs these IAM roles:
-- `roles/bigquery.jobUser` - Create and run dry-run jobs
-- `roles/bigquery.dataViewer` - Access table metadata
-
-## Configuration
-
-### Environment Variables
-
-```bash
-# Google Cloud Project (optional, uses default from gcloud)
-export BQ_PROJECT="your-project-id"
-
-# BigQuery Location (optional)
-export BQ_LOCATION="US"  # or EU, asia-northeast1, etc.
-
-# Cost estimation price per TiB (optional, default: 5.0)
-export SAFE_PRICE_PER_TIB="5.0"
-
-# Service account key (optional)
-export GOOGLE_APPLICATION_CREDENTIALS="/path/to/key.json"
-```
-
-### Claude Code Configuration
-
-Add to your Claude Code configuration file:
-
-```json
-{
-  "mcpServers": {
-    "mcp-bigquery": {
-      "command": "mcp-bigquery",
-      "env": {
-        "BQ_PROJECT": "your-project-id",
-        "BQ_LOCATION": "US",
-        "SAFE_PRICE_PER_TIB": "5.0"
-      }
-    }
-  }
-}
-```
-
-Or if installed from source:
-
-```json
-{
-  "mcpServers": {
-    "mcp-bigquery": {
-      "command": "python",
-      "args": ["-m", "mcp_bigquery"],
-      "env": {
-        "BQ_PROJECT": "your-project-id"
-      }
-    }
-  }
-}
-```
-
-## Quick Start
-
-### Your First Validation
-
-Validate a simple SQL query:
-
-```json
-{
-  "tool": "bq_validate_sql",
-  "arguments": {
-    "sql": "SELECT 1 as test_column"
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "isValid": true
-}
-```
-
-### Check Query Cost
-
-Estimate cost using a public dataset:
-
-```json
-{
-  "tool": "bq_dry_run_sql",
-  "arguments": {
-    "sql": "SELECT * FROM `bigquery-public-data.samples.shakespeare` WHERE word_count > 100"
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "totalBytesProcessed": 65536,
-  "usdEstimate": 0.00032,
-  "referencedTables": [{
-    "project": "bigquery-public-data",
-    "dataset": "samples",
-    "table": "shakespeare"
-  }],
-  "schemaPreview": [
-    {"name": "word", "type": "STRING", "mode": "NULLABLE"},
-    {"name": "word_count", "type": "INT64", "mode": "NULLABLE"}
-  ]
-}
-```
-
-### Using Parameters
-
-```json
-{
-  "tool": "bq_validate_sql",
-  "arguments": {
-    "sql": "SELECT * FROM users WHERE created_date = @date",
-    "params": {
-      "date": "2024-01-01"
-    }
-  }
-}
-```
-
-## Troubleshooting
-
-### Authentication Errors
-
-**"Could not automatically determine credentials"**
-```bash
-gcloud auth application-default login
-```
-
-**"Permission denied"**
-```bash
-gcloud projects add-iam-policy-binding YOUR_PROJECT \
-  --member="user:your-email@example.com" \
-  --role="roles/bigquery.jobUser"
-```
-
-### Common Issues
-
-**Command 'mcp-bigquery' not found**
-```bash
-# Use Python module instead
-python -m mcp_bigquery
-```
-
-**Project not found**
-```bash
-export BQ_PROJECT="your-project-id"
-```
-
-**BigQuery API not enabled**
-```bash
-gcloud services enable bigquery.googleapis.com --project=YOUR_PROJECT
-```
-
-## Security Best Practices
-
-1. **Never commit credentials** - Use environment variables or secret managers
-2. **Use service accounts** - Create dedicated accounts with minimal permissions
-3. **Rotate keys regularly** - Set up key rotation policies
-4. **Enable audit logging** - Track all BigQuery operations
-
-## Next Steps
-
-- Learn about [SQL Validation and Analysis](usage.md)
-- See [Usage Guide](usage.md) for tool documentation and workflows
+- [Host setup for Claude Desktop / Code, Cursor, VS Code, and more](hosts.md)
+- [Authentication paths and least-privilege IAM](authentication.md)
+- [Troubleshooting](troubleshooting.md)

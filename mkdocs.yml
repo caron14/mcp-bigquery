@@ -76,7 +76,6 @@ plugins:
   - search
   - minify:
       minify_html: true
-  - social
 
 extra:
   social:
@@ -90,7 +89,14 @@ extra_css:
 
 nav:
   - Home: index.md
+  - Quick Start: quickstart.md
+  - Host Setup: hosts.md
+  - Authentication & IAM: authentication.md
   - Installation: installation.md
   - Usage Guide: usage.md
+  - Prompt Cookbook: prompts.md
+  - Troubleshooting: troubleshooting.md
+  - Migration: migration.md
   - Development: development.md
   - Module Map: module_map.md
+  - 日本語クイックスタート: ja/quickstart.md

@@ -1,299 +1,174 @@
 # mcp-bigquery
 
+<!-- mcp-name: io.github.caron14/mcp-bigquery -->
+
 <div align="center">
 
-<img src="docs/assets/images/logo.png" alt="MCP BigQuery Logo" width="200">
+<img src="docs/assets/images/logo.png" alt="MCP BigQuery Logo" width="160">
 
-**Safe BigQuery exploration through Model Context Protocol**
+**Safe BigQuery exploration for AI assistants — validate SQL and see the cost *before* anything runs.**
 
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![PyPI Version](https://img.shields.io/pypi/v/mcp-bigquery.svg)](https://pypi.org/project/mcp-bigquery/)
 [![Python Support](https://img.shields.io/pypi/pyversions/mcp-bigquery.svg)](https://pypi.org/project/mcp-bigquery/)
 [![Downloads](https://img.shields.io/pypi/dd/mcp-bigquery)](https://pypi.org/project/mcp-bigquery/)
 
-[**Documentation**](https://caron14.github.io/mcp-bigquery/) | 
-[**Quick Start**](#-quick-start) | 
-[**Examples**](#-examples-of-usage)
+[Documentation](https://caron14.github.io/mcp-bigquery/) ·
+[5-minute Quick Start](https://caron14.github.io/mcp-bigquery/quickstart/) ·
+[日本語ガイド](https://caron14.github.io/mcp-bigquery/ja/quickstart/)
 
 </div>
 
----
+> **🔒 Dry-run only, by design.** Every query operation is a BigQuery *dry-run*:
+> your AI assistant can validate SQL and estimate cost, but it can **never**
+> execute a query, mutate data, or incur a scanning charge.
 
-## Overview
-
-mcp-bigquery is a Model Context Protocol (MCP) server that enables AI assistants (such as Claude) to interact securely with Google BigQuery.
-
-### Key Features
-
-* **Secure execution**: All operations are strictly limited to dry-run verification. The server never executes queries that mutate data or incur execution costs.
-* **Cost transparency**: Provides estimates of query costs and processed bytes before execution.
-* **Static analysis**: Analyzes query dependencies and validates SQL syntax.
-* **Schema exploration**: Browses datasets, tables, and columns.
-
-### Business Value
-
-| Problem | Solution with mcp-bigquery |
-|---------|---------------------------|
-| Unintentional execution of costly queries | Pre-execution cost estimation |
-| Delayed development due to SQL syntax errors | Early syntax error detection |
-| Lack of visibility into schema structures | Secure schema metadata discovery |
-| Risk of unauthorized data mutation by AI | Enforced dry-run constraints |
+![Demo](docs/assets/demo.svg)
 
 ---
 
-## Quick Start
+## ⚡ Try the demo without GCP credentials
 
-### Step 1: Installation
-
-Install the package via pip:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run the interactive setup wizard (or the one-liner below for Claude Code):
 
 ```bash
-pip install mcp-bigquery
+uvx mcp-bigquery init                             # interactive wizard (picks host & mode)
+uvx mcp-bigquery init --host claude-code --demo   # one-liner for Claude Code (.mcp.json)
 ```
 
-### Step 2: Authentication
+For a different host, replace `claude-code` with [your host name](https://caron14.github.io/mcp-bigquery/hosts/).
+Add `--dry-run` to inspect the entry first. Restart your host and ask
+**“Use mcp-bigquery to list the tables in analytics.”** Expect `users`,
+`events` and `orders`. SQL validation and prices in demo mode are simulated.
+When you are ready for real BigQuery, re-run `init` without `--demo` as shown below.
 
-Set up Google Cloud Platform authentication:
+Using **Claude Desktop**? You can also double-click the `.mcpb` bundle from
+[GitHub Releases](https://github.com/caron14/mcp-bigquery/releases) and toggle Demo Mode in its settings.
+
+Running `uvx mcp-bigquery --demo` directly starts a stdio server that waits
+for an MCP client. Type questions in your host.
+
+## 🚀 Quick start (5 minutes)
+
+**Prerequisites:** [uv](https://docs.astral.sh/uv/getting-started/installation/)
+(or pipx) and Google Cloud authentication
+(`gcloud auth application-default login` — see the
+[authentication guide](https://caron14.github.io/mcp-bigquery/authentication/)).
 
 ```bash
-# For user account authentication
-gcloud auth application-default login
+# 1. Check your environment (tells you exactly what to fix if anything is missing)
+uvx mcp-bigquery doctor --project YOUR_PROJECT_ID
 
-# For service account authentication
-export GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json
+# 2. Let the wizard write your MCP host config (interactive or with --host)
+uvx mcp-bigquery init --host claude-code --project YOUR_PROJECT_ID
+
+# 3. Restart your MCP host, then ask:
+#    "What datasets are in my BigQuery project?"
+#    or use the /bq-check-cost prompt with your SQL.
 ```
 
-### Step 3: Claude Desktop Configuration
+Prefer manual setup? The one-liner config for every host is in the
+[host setup guide](https://caron14.github.io/mcp-bigquery/hosts/). Claude Desktop
+users can also install the one-click `.mcpb` bundle from
+[GitHub Releases](https://github.com/caron14/mcp-bigquery/releases).
 
-Configure the server in the Claude Desktop configuration file:
-* **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-* **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-
-Add the following entry:
+### Manual configuration (any MCP host)
 
 ```json
 {
   "mcpServers": {
     "mcp-bigquery": {
-      "command": "mcp-bigquery",
-      "env": {
-        "BQ_PROJECT": "your-gcp-project-id"
-      }
+      "command": "uvx",
+      "args": ["mcp-bigquery"],
+      "env": { "BQ_PROJECT": "your-gcp-project-id" }
     }
   }
 }
 ```
 
-### Step 4: Verification
+> If your GUI host cannot find `uvx`, set `command` to the absolute path
+> shown by `uvx mcp-bigquery doctor`. VS Code uses a `"servers"` key.
 
-Restart Claude Desktop and run the following queries to verify the setup:
-
-* "What datasets are available in my BigQuery project?"
-* "Can you estimate the cost of: SELECT * FROM dataset.table"
-* "Show me the schema for the users table"
+You can also install with `pipx install mcp-bigquery` or `pip install mcp-bigquery`.
 
 ---
 
-## Available Tools
+## 🧰 Tools
 
-### SQL Validation and Analysis
+| Tool | What it does |
+|---|---|
+| `bq_validate_sql` | Authoritative BigQuery validation via dry-run (syntax + table/column existence) |
+| `bq_dry_run_sql` | Validation and cost in one call, plus referenced tables and output schema |
+| `bq_extract_dependencies` | Offline static analysis: tables/columns a query reads (no credentials needed) |
+| `bq_validate_query_syntax` | Offline heuristic syntax check with warnings |
+| `bq_list_datasets` | List datasets in a project |
+| `bq_list_tables` | List tables in a dataset (fast lightweight mode by default) |
+| `bq_describe_table` | Column schema, partitioning, clustering for one table |
+| `bq_get_table_info` | Full metadata: statistics, encryption, view definitions, time travel |
+| `bq_preview_table` | Preview up to 10 rows for free — **opt-in only** (`MCP_BQ_ENABLE_PREVIEW=true`), hidden while disabled |
 
-| Tool | Purpose | Primary Use Case |
-|------|---------|------------------|
-| **bq_validate_sql** | Check SQL syntax | Verification prior to query execution |
-| **bq_dry_run_sql** | Retrieve cost estimates and metadata | Pre-execution cost assessment |
-| **bq_extract_dependencies** | Map table dependencies | Lineage and dependency mapping |
-| **bq_validate_query_syntax** | Detailed syntax analysis | Debugging complex SQL queries |
+All tools declare `readOnlyHint` annotations, so hosts can auto-approve these
+safe calls. Fully-qualified names work everywhere, e.g.
+`bq_describe_table(table_id="my-project.analytics.users")`.
+If you also pass a project or dataset ID it must match the qualified name.
 
-### Schema Discovery
+### Guided prompts
 
-| Tool | Purpose | Primary Use Case |
-|------|---------|------------------|
-| **bq_list_datasets** | List all datasets in the project | Initial project discovery |
-| **bq_list_tables** | List tables with partitioning metadata | Dataset structure browsing |
-| **bq_describe_table** | Get detailed schema details | Column-level verification |
-| **bq_get_table_info** | Retrieve comprehensive metadata | Table statistics analysis |
-| **bq_preview_table** | Preview table data (cost-free) | Checking sample records without data scan costs |
+Hosts that support MCP Prompts get slash commands: `/bq-check-cost`,
+`/bq-explain-table`, `/bq-find-table`, `/bq-review-query`. See the
+[prompt cookbook](https://caron14.github.io/mcp-bigquery/prompts/)
+(English/Japanese) for ready-to-ask examples.
 
-> [!IMPORTANT]
-> The **bq_preview_table** tool uses `client.list_rows` (API: `tabledata.list`) to retrieve sample rows directly, resulting in zero bytes scanned and no execution costs. To prevent unintended exposure of sensitive information (such as PII) to the LLM, this tool is disabled by default. You must explicitly opt in by setting `MCP_BQ_ENABLE_PREVIEW=true` in your environment config.
-
----
-
-## Configuration
-
-### Environment Variables
+## ⚙️ Configuration
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `BQ_PROJECT` | Target GCP Project ID | Determined via ADC |
-| `BQ_LOCATION` | Target BigQuery Region | Not set |
-| `SAFE_PRICE_PER_TIB` | Price per TiB for cost estimation | 5.0 |
-| `LOG_LEVEL` | Logging verbosity (DEBUG, INFO, WARNING, ERROR, CRITICAL) | WARNING |
-| `MCP_BQ_ENABLE_PREVIEW` | Enable the bq_preview_table tool (true/false) | false |
+| `BQ_PROJECT` (alias: `GOOGLE_CLOUD_PROJECT`) | GCP project ID | ADC default |
+| `BQ_LOCATION` | BigQuery location (`US`, `asia-northeast1`, …) | dataset default |
+| `SAFE_PRICE_PER_TIB` | $/TiB for cost estimates | `5.0` |
+| `MCP_BQ_COST_WARN_USD` | Warn when an estimate exceeds this | off |
+| `MCP_BQ_ENABLE_PREVIEW` | Enable `bq_preview_table` (`true`) | `false` |
+| `MCP_BQ_DEMO` | Offline demo mode (`true`) | `false` |
+| `LOG_LEVEL` | `DEBUG/INFO/WARNING/ERROR/CRITICAL` | `WARNING` |
 
-### Example .env File
+Host environment variables take precedence over files. The working directory's
+`.env` can override only project, location and cost settings in
+`~/.config/mcp-bigquery/.env`. Use the host environment or that personal file
+for preview, credentials, logging and demo mode.
+See [`.env.example`](.env.example).
 
-For local testing or development environments, you can define these variables in a `.env` file:
+CLI flags: `--project`, `--location`, `--demo`, `--version`, `-v/-q`,
+`--log-level`, `--json-logs`. Subcommands: `doctor`, `init`.
 
-```env
-BQ_PROJECT=your-gcp-project-id
-BQ_LOCATION=asia-northeast1
-SAFE_PRICE_PER_TIB=5.0
-LOG_LEVEL=WARNING
-MCP_BQ_ENABLE_PREVIEW=true
-```
+## 🛠 Troubleshooting
 
-### Complete Claude Desktop Configuration Example
+Run `uvx mcp-bigquery doctor` to check credentials, project selection and
+BigQuery connectivity. Add `--host claude-code` to inspect a specific host
+configuration or `--demo` to skip Google checks. Review project IDs and file
+paths before sharing `--json` output.
 
-```json
-{
-  "mcpServers": {
-    "mcp-bigquery": {
-      "command": "mcp-bigquery",
-      "env": {
-        "BQ_PROJECT": "my-production-project",
-        "BQ_LOCATION": "asia-northeast1",
-        "SAFE_PRICE_PER_TIB": "6.0",
-        "LOG_LEVEL": "WARNING",
-        "MCP_BQ_ENABLE_PREVIEW": "true"
-      }
-    }
-  }
-}
-```
+More: [Troubleshooting guide](https://caron14.github.io/mcp-bigquery/troubleshooting/)
 
----
+## 🔒 Security model
 
-## Troubleshooting
+- **Dry-run only.** Query tools use `dry_run=True, use_query_cache=False`;
+  there is no execution path.
+- **Preview is opt-in** and capped at 10 rows; row contents are sent to your
+  model provider, so treat it accordingly.
+- **Minimum IAM:** `roles/bigquery.jobUser` + `roles/bigquery.dataViewer`
+  (per-tool breakdown in the [auth guide](https://caron14.github.io/mcp-bigquery/authentication/)).
 
-### Mapped Errors and Solutions
-
-#### Authentication Error
-```
-Error: Could not automatically determine credentials
-```
-* **Solution**: Re-authenticate using the command line:
-  ```bash
-  gcloud auth application-default login
-  ```
-
-#### Permission Denied
-```
-Error: User does not have bigquery.tables.get permission
-```
-* **Solution**: Grant the `BigQuery Data Viewer` role to the target identity:
-  ```bash
-  gcloud projects add-iam-policy-binding YOUR_PROJECT \
-    --member="user:your-email@example.com" \
-    --role="roles/bigquery.dataViewer"
-  ```
-
-#### Project ID Missing
-```
-Error: Project ID is required
-```
-* **Solution**: Ensure the `BQ_PROJECT` variable is set correctly in your configuration.
-
----
-
-## Examples of Usage
-
-### Example 1: Check Costs Before Running
-
-```python
-# Before running an expensive query...
-query = "SELECT * FROM `bigquery-public-data.github_repos.commits`"
-
-# First, check the cost
-result = bq_dry_run_sql(sql=query)
-print(f"Estimated cost: ${result['usdEstimate']}")
-print(f"Data processed: {result['totalBytesProcessed'] / 1e9:.2f} GB")
-
-# Output:
-# Estimated cost: $12.50
-# Data processed: 2500.00 GB
-```
-
-### Example 2: Understand Table Structure
-
-```python
-# Check table schema
-result = bq_describe_table(
-    dataset_id="your_dataset",
-    table_id="users"
-)
-
-# Output:
-# ├── user_id (INTEGER, REQUIRED)
-# ├── email (STRING, NULLABLE)
-# ├── created_at (TIMESTAMP, REQUIRED)
-# └── profile (RECORD, REPEATED)
-#     ├── name (STRING)
-#     └── age (INTEGER)
-```
-
-### Example 3: Track Data Dependencies
-
-```python
-# Understand query dependencies
-query = """
-WITH user_stats AS (
-  SELECT user_id, COUNT(*) as order_count
-  FROM orders
-  GROUP BY user_id
-)
-SELECT u.name, s.order_count
-FROM users u
-JOIN user_stats s ON u.id = s.user_id
-"""
-
-result = bq_extract_dependencies(sql=query)
-
-# Output:
-# Tables: ['orders', 'users']
-# Columns: ['user_id', 'name', 'id']
-# Dependency Graph:
-#   orders → user_stats → final_result
-#   users → final_result
-```
-
----
-
-## Project Status and Version History
-
-| Version | Release Date | Summary of Changes |
-|---------|--------------|--------------------|
-| v0.7.1 | 2026-08-17 | Refined mcp dependency constraints and streamlined wiki documentation |
-| v0.7.0 | 2026-06-21 | Added cost-free table preview tool (`bq_preview_table`) and security opt-in configuration |
-| v0.6.0 | 2026-06-21 | Thread-safe caching, recursive AST queries, backoff retries, and Google API exception mapping |
-| v0.5.0 | 2026-01-02 | Consolidated formatters, client cache, and unified logging controls |
-| v0.4.2 | 2025-12-08 | Modular schema explorer and unified client/logging controls |
-| v0.4.1 | 2025-01-22 | Error handling and debug logging improvements |
-| v0.4.0 | 2025-01-22 | Added schema discovery tools |
-| v0.3.0 | 2025-01-17 | Integrated SQL static analysis engine |
-| v0.2.0 | 2025-01-16 | Initial release supporting basic validation and dry-run queries |
-
----
-
-## Development and Contribution
-
-For instructions on local development setup and contribution policies, please refer to the [CONTRIBUTING.md](CONTRIBUTING.md) guide.
+## 💻 Development
 
 ```bash
-# Clone the repository
 git clone https://github.com/caron14/mcp-bigquery.git
 cd mcp-bigquery
-
-# Install development dependencies
-pip install -e ".[dev]"
-
-# Execute the test suite
-pytest tests/
+pip install -e ".[dev]"   # or: uv sync --extra dev
+pytest tests/             # no GCP credentials needed (all mocked)
 ```
 
----
+See [CONTRIBUTING.md](CONTRIBUTING.md). Release history: [CHANGELOG.md](CHANGELOG.md).
 
-## License
+## 📄 License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+MIT — see [LICENSE](LICENSE).

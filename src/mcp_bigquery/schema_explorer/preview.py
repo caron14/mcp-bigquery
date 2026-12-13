@@ -43,7 +43,7 @@ def serialize_value(val: Any) -> Any:
 
 
 async def preview_table(
-    dataset_id: str,
+    dataset_id: str | None,
     table_id: str,
     project_id: str | None = None,
     max_results: int = 5,
@@ -68,18 +68,23 @@ async def preview_table(
 
     try:
         config = get_config()
-        if not config.enable_preview:
+        if not (config.enable_preview or config.demo_mode):
             raise MCPBigQueryError(
                 "Environment variable MCP_BQ_ENABLE_PREVIEW=true must be set to enable this tool.",
                 code="PREVIEW_DISABLED",
+                hint="Set MCP_BQ_ENABLE_PREVIEW=true in your MCP host configuration "
+                "(or run with --demo for offline sample data), then restart the host.",
             )
 
         return await _preview_table_impl(request)
     except MCPBigQueryError as exc:
         return {"error": format_error_response(exc)}
-    except Exception as exc:
+    except Exception:
         logger.exception("Unexpected error while previewing table")
-        wrapped = MCPBigQueryError(str(exc), code="PREVIEW_ERROR")
+        wrapped = MCPBigQueryError(
+            "An internal error occurred while previewing the table. Check server logs for details.",
+            code="PREVIEW_ERROR",
+        )
         return {"error": format_error_response(wrapped)}
 
 
@@ -99,7 +104,10 @@ async def _preview_table_impl(request: PreviewTableRequest) -> dict[str, Any]:
         raise handle_bigquery_error(exc) from exc
     except Exception as exc:
         logger.exception("Unexpected BQ client error during list_rows")
-        raise MCPBigQueryError(str(exc), code="PREVIEW_API_ERROR") from exc
+        raise MCPBigQueryError(
+            "An internal error occurred while reading preview rows. Check server logs for details.",
+            code="PREVIEW_API_ERROR",
+        ) from exc
 
     if not rows:
         return {
@@ -107,6 +115,7 @@ async def _preview_table_impl(request: PreviewTableRequest) -> dict[str, Any]:
             "table_id": request.table_id,
             "project": project,
             "message": "Table is empty.",
+            "summary": f"{project}.{request.dataset_id}.{request.table_id} is empty.",
         }
 
     serialized_rows = [serialize_value(row) for row in rows]
@@ -115,4 +124,9 @@ async def _preview_table_impl(request: PreviewTableRequest) -> dict[str, Any]:
         "table_id": request.table_id,
         "project": project,
         "rows": serialized_rows,
+        "row_limit_reached": len(serialized_rows) >= limit,
+        "summary": (
+            f"Previewing {len(serialized_rows)} row(s) of "
+            f"{project}.{request.dataset_id}.{request.table_id}."
+        ),
     }

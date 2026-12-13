@@ -1,0 +1,67 @@
+{
+  "manifest_version": "0.4",
+  "name": "mcp-bigquery",
+  "display_name": "MCP BigQuery",
+  "version": "0.8.0",
+  "description": "Safe BigQuery exploration for AI assistants: SQL validation and dry-run cost estimates. Never executes queries, never incurs charges.",
+  "long_description": "mcp-bigquery lets Claude (and other MCP hosts) validate BigQuery SQL, estimate query cost via dry-run, and explore schemas — without ever executing a query. All operations are dry-run only.\n\nSetup: authenticate with `gcloud auth application-default login` on this machine and set your project ID below. Then ask Claude things like \"What datasets are in my project?\" or use the /bq-check-cost prompt.\n\nTry it instantly without GCP credentials by turning on Demo Mode below.",
+  "author": {
+    "name": "caron14",
+    "email": "caron14@users.noreply.github.com",
+    "url": "https://github.com/caron14"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/caron14/mcp-bigquery.git"
+  },
+  "homepage": "https://github.com/caron14/mcp-bigquery",
+  "documentation": "https://caron14.github.io/mcp-bigquery/",
+  "support": "https://github.com/caron14/mcp-bigquery/issues",
+  "license": "MIT",
+  "keywords": ["bigquery", "sql", "dry-run", "cost-estimate", "gcp"],
+  "server": {
+    "type": "uv",
+    "entry_point": "src/launch.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--project", "${__dirname}", "${__dirname}/src/launch.py"],
+      "env": {
+        "BQ_PROJECT": "${user_config.bq_project}",
+        "BQ_LOCATION": "${user_config.bq_location}",
+        "MCP_BQ_DEMO": "${user_config.demo_mode}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "prompts_generated": true,
+  "compatibility": {
+    "claude_desktop": ">=1.0.0",
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "python": ">=3.10,<4.0"
+    }
+  },
+  "user_config": {
+    "bq_project": {
+      "type": "string",
+      "title": "Google Cloud Project ID",
+      "description": "Your GCP project ID (leave empty to use the ADC default project)",
+      "required": false,
+      "default": ""
+    },
+    "bq_location": {
+      "type": "string",
+      "title": "BigQuery Location (optional)",
+      "description": "e.g. US, EU, asia-northeast1. Leave empty for the dataset default.",
+      "required": false,
+      "default": ""
+    },
+    "demo_mode": {
+      "type": "boolean",
+      "title": "Demo Mode (no GCP credentials required)",
+      "description": "Enable offline sample data (analytics.users, events, orders) to try mcp-bigquery without Google Cloud.",
+      "required": false,
+      "default": false
+    }
+  }
+}

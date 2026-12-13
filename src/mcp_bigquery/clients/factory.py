@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from functools import partial
 
 from google.auth.exceptions import DefaultCredentialsError
 from google.cloud import bigquery
@@ -31,7 +32,9 @@ def _resolve_target(project_id: str | None, location: str | None) -> tuple[str |
 
 
 @log_performance(logger, "create_bigquery_client")
-def _instantiate_client(project_id: str | None, location: str | None) -> bigquery.Client:
+def _instantiate_client(
+    project_id: str | None, location: str | None, *, max_retries: int = 3, retry_delay: float = 1.0
+) -> bigquery.Client:
     """Instantiate a BigQuery client with optional dry-run validation."""
     resolved_project, resolved_location = _resolve_target(project_id, location)
 
@@ -46,7 +49,10 @@ def _instantiate_client(project_id: str | None, location: str | None) -> bigquer
         raise handle_bigquery_error(exc) from exc
     except Exception as exc:  # pragma: no cover - defensive guard
         logger.exception("Unexpected error while creating BigQuery client")
-        raise MCPBigQueryError(str(exc)) from exc
+        raise MCPBigQueryError(
+            "Failed to initialize BigQuery client. Check server logs for details.",
+            code="CLIENT_INIT_ERROR",
+        ) from exc
 
     # Ensure we have a resolved project after client creation
     if not client.project and not resolved_project:
@@ -57,11 +63,11 @@ def _instantiate_client(project_id: str | None, location: str | None) -> bigquer
 
     # Perform a lightweight dry-run to surface credential issues early.
     # Apply exponential backoff retry strategy for transient connection errors
-    max_retries = 3
-    base_delay = 1.0
     for attempt in range(1, max_retries + 1):
         try:
-            client.query("SELECT 1", job_config=bigquery.QueryJobConfig(dry_run=True))
+            client.query(
+                "SELECT 1", job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)
+            )
             break
         except GoogleCloudError as exc:
             bq_err = handle_bigquery_error(exc)
@@ -80,7 +86,7 @@ def _instantiate_client(project_id: str | None, location: str | None) -> bigquer
                 max_retries,
                 str(exc),
             )
-            time.sleep(base_delay * (2 ** (attempt - 1)))
+            time.sleep(retry_delay * (2 ** (attempt - 1)))
 
     return client
 
@@ -103,6 +109,12 @@ def get_bigquery_client(
     """
     resolved_project, resolved_location = _resolve_target(project_id, location)
 
+    # Offline demo mode (--demo / MCP_BQ_DEMO=true): never touch the network.
+    if get_config().demo_mode:
+        from ..demo import make_demo_client
+
+        return make_demo_client(resolved_project, resolved_location)  # type: ignore[return-value]
+
     if not use_cache:
         return builder(resolved_project, resolved_location)
 
@@ -123,37 +135,12 @@ def get_bigquery_client_with_retry(
     max_retries: int = 3,
     retry_delay: float = 1.0,
 ) -> bigquery.Client:
-    """
-    Retrieve a BigQuery client with retry/backoff for transient failures.
-
-    Authentication failures raise immediately because retrying will not help.
-    """
-    last_error: MCPBigQueryError | None = None
-
-    for attempt in range(1, max_retries + 1):
-        try:
-            return get_bigquery_client(
-                project_id=project_id,
-                location=location,
-                use_cache=False,
-            )
-        except AuthenticationError:
-            # Authentication issues require user action; escalating quickly helps UX.
-            raise
-        except MCPBigQueryError as exc:
-            last_error = exc
-            if attempt == max_retries:
-                break
-
-            logger.warning(
-                "Failed to create BigQuery client (attempt %s/%s): %s",
-                attempt,
-                max_retries,
-                exc,
-            )
-            time.sleep(retry_delay * attempt)
-
-    if last_error:
-        raise last_error
-
-    raise AuthenticationError("Failed to create BigQuery client")
+    """Compatibility entry point using the factory's single validation retry loop."""
+    if max_retries < 1 or retry_delay < 0:
+        raise ConfigurationError("max_retries must be positive and retry_delay nonnegative.")
+    return get_bigquery_client(
+        project_id,
+        location,
+        use_cache=False,
+        builder=partial(_instantiate_client, max_retries=max_retries, retry_delay=retry_delay),
+    )
