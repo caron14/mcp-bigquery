@@ -1,6 +1,15 @@
 # Usage Guide
 
-This guide covers how to use MCP BigQuery's nine tools for SQL validation, dependency analysis, and schema discovery.
+| Goal | Tool |
+|---|---|
+| Validate and estimate cost in one request | `bq_dry_run_sql` |
+| Validate only | `bq_validate_sql` |
+| Check for common issues locally | `bq_validate_query_syntax` |
+| Find dependencies locally | `bq_extract_dependencies` |
+
+Use `project.dataset.table` as `table_id` or `project.dataset` as `dataset_id`.
+If you also supply individual IDs, they must match. Pass `detail: true` to
+list tools for full metadata. In demo mode, results are simulated.
 
 ## SQL Validation
 
@@ -12,7 +21,7 @@ The `bq_validate_sql` tool validates BigQuery SQL syntax without executing queri
 {
   "tool": "bq_validate_sql",
   "arguments": {
-    "sql": "SELECT name, age FROM users WHERE age > 18"
+    "sql": "SELECT name, age FROM analytics.users WHERE age > 18"
   }
 }
 ```
@@ -24,30 +33,8 @@ The `bq_validate_sql` tool validates BigQuery SQL syntax without executing queri
 }
 ```
 
-**Invalid SQL Example:**
-```json
-{
-  "tool": "bq_validate_sql",
-  "arguments": {
-    "sql": "SELECT name, FROM users"  // Extra comma
-  }
-}
-```
-
-**Error Response:**
-```json
-{
-  "isValid": false,
-  "error": {
-    "code": "INVALID_SQL",
-    "message": "Syntax error: Unexpected ',' at [1:12]",
-    "location": {
-      "line": 1,
-      "column": 12
-    }
-  }
-}
-```
+When validation fails, inspect `error.message` and `error.location` if present.
+See [troubleshooting](troubleshooting.md) for common errors.
 
 ### Common Syntax Errors
 
@@ -60,7 +47,7 @@ The `bq_validate_sql` tool validates BigQuery SQL syntax without executing queri
 
 ## Dry-Run Analysis
 
-The `bq_dry_run_sql` tool provides cost estimates and metadata without executing queries.
+Call `bq_dry_run_sql` once for validation, cost and output columns. If it returns an error, fix the SQL or configuration before retrying. Set `MCP_BQ_COST_WARN_USD` to flag estimates over your budget.
 
 ### Cost Estimation
 
@@ -74,11 +61,11 @@ The `bq_dry_run_sql` tool provides cost estimates and metadata without executing
 }
 ```
 
-**Response:**
+**Example response (abridged)**
 ```json
 {
   "totalBytesProcessed": 2654199,
-  "usdEstimate": 0.013,
+  "usdEstimate": 0.000012,
   "referencedTables": [
     {
       "project": "bigquery-public-data",
@@ -129,7 +116,7 @@ Both tools support parameterized queries for safe, reusable SQL.
 {
   "tool": "bq_validate_sql",
   "arguments": {
-    "sql": "SELECT * FROM orders WHERE date = @date AND status = @status",
+    "sql": "SELECT * FROM analytics.orders WHERE date = @date AND status = @status",
     "params": {
       "date": "2024-01-01",
       "status": "completed"
@@ -144,7 +131,7 @@ Both tools support parameterized queries for safe, reusable SQL.
 {
   "tool": "bq_validate_sql",
   "arguments": {
-    "sql": "SELECT * FROM products WHERE category IN UNNEST(@categories)",
+    "sql": "SELECT * FROM analytics.products WHERE category IN UNNEST(@categories)",
     "params": {
       "categories": ["electronics", "books", "clothing"]
     }
@@ -158,7 +145,7 @@ Both tools support parameterized queries for safe, reusable SQL.
 {
   "tool": "bq_validate_sql",
   "arguments": {
-    "sql": "SELECT * FROM users WHERE address.city = @filter.city",
+    "sql": "SELECT * FROM analytics.users WHERE address.city = @filter.city",
     "params": {
       "filter": {
         "city": "New York",
@@ -169,7 +156,10 @@ Both tools support parameterized queries for safe, reusable SQL.
 }
 ```
 
-**Note:** In dry-run mode, all parameters are treated as STRING type.
+**Note (v0.8.0):** Parameters keep their JSON types — numbers become
+`INT64`/`FLOAT64`, booleans `BOOL`, date-like strings (`2024-01-01`) `DATE`,
+lists `ARRAY`, and objects `STRUCT`. To force a scalar type, wrap the value:
+`"count": {"type": "STRING", "value": 42}`.
 
 ## Advanced Queries
 
@@ -260,99 +250,11 @@ IF x > 0 THEN
 END IF;
 ```
 
-## Error Handling
+## Error handling
 
-### Understanding Error Responses
-
-All errors follow this structure:
-
-```json
-{
-  "error": {
-    "code": "INVALID_SQL",
-    "message": "Detailed error message",
-    "location": {
-      "line": 1,
-      "column": 15
-    },
-    "details": []  // Optional additional context
-  }
-}
-```
-
-### Common Error Patterns
-
-1. **Table not found**
-   - Check project.dataset.table format
-   - Verify permissions
-   - Ensure table exists
-
-2. **Column not found**
-   - Check column name spelling
-   - Verify table schema
-   - Use `bq_describe_table` to list columns
-
-3. **Type mismatch**
-   - Check data types in comparisons
-   - Use CAST() for type conversion
-   - Verify function parameter types
-
-## Best Practices
-
-### 1. Validate Before Execution
-
-Always validate queries before running them:
-
-```python
-# Pseudo-code workflow
-validation = bq_validate_sql(sql)
-if validation.isValid:
-    dry_run = bq_dry_run_sql(sql)
-    if dry_run.usdEstimate < threshold:
-        # Safe to execute
-        execute_query(sql)
-```
-
-### 2. Monitor Query Costs
-
-Set cost thresholds and alerts:
-
-```python
-MAX_QUERY_COST = 10.0  # $10 USD
-
-result = bq_dry_run_sql(sql)
-if result.usdEstimate > MAX_QUERY_COST:
-    raise Exception(f"Query too expensive: ${result.usdEstimate}")
-```
-
-### 3. Use Query Templates
-
-Create reusable, parameterized queries:
-
-```sql
--- query_template.sql
-SELECT 
-  user_id,
-  COUNT(*) as event_count
-FROM events
-WHERE 
-  event_type = @event_type
-  AND date BETWEEN @start_date AND @end_date
-GROUP BY user_id
-```
-
-### 4. Implement CI/CD Validation
-
-Add SQL validation to your pipeline:
-
-```yaml
-# .github/workflows/validate-sql.yml
-- name: Validate SQL
-  run: |
-    for file in queries/*.sql; do
-      mcp-bigquery validate "$file"
-    done
-```
+Check `error.code` and `error.message` before reading the estimate. Use the
+`hint` when available. For missing tables, list the dataset first. For
+missing columns, describe the table. See [troubleshooting](troubleshooting.md).
 
 ## SQL Analysis
 
@@ -441,12 +343,12 @@ Access all table metadata with `bq_get_table_info`:
 }
 ```
 
-### Preview Table Data (v0.7.0)
+### Preview Table Data
 
 Get a preview of table data without running a query job with `bq_preview_table`. This tool is **completely cost-free** as it uses BigQuery's row listing API instead of scanning query data.
 
 !!! warning "Security Opt-in Required"
-    To prevent unintended exposure of sensitive data, this tool is disabled by default. You must explicitly opt in by setting the environment variable `MCP_BQ_ENABLE_PREVIEW=true` in your server environment.
+    To prevent unintended exposure of sensitive data, this tool is disabled by default and hidden from the tool list while disabled. You must explicitly opt in by setting the environment variable `MCP_BQ_ENABLE_PREVIEW=true` in your server environment (demo mode also enables it against sample data).
 
 ```json
 {
@@ -519,14 +421,6 @@ Response includes partitioning details:
   "clustering_fields": ["user_id", "event_type"]
 }
 ```
-
-## Performance Tips
-
-1. **Partition Pruning** - Always filter by partition column
-2. **Clustering Benefits** - Order WHERE clauses by cluster columns
-3. **Avoid SELECT *** - Specify only needed columns
-4. **Use APPROX functions** - For large aggregations when exact values aren't required
-5. **Materialized Views** - Pre-compute expensive aggregations
 
 ## Next Steps
 

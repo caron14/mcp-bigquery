@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
+from google.api_core.exceptions import GoogleAPIError
 from google.cloud.exceptions import NotFound
 from tabulate import tabulate
 
@@ -85,7 +86,7 @@ logger = get_logger(__name__)
 
 async def describe_table(
     table_id: str,
-    dataset_id: str,
+    dataset_id: str | None = None,
     project_id: str | None = None,
     format_output: bool = False,
 ) -> dict[str, Any]:
@@ -107,9 +108,14 @@ async def describe_table(
         return await _describe_table_impl(request)
     except MCPBigQueryError as exc:
         return {"error": format_error_response(exc)}
-    except Exception as exc:  # pragma: no cover - defensive guard
+    except GoogleAPIError as exc:
+        return {"error": format_error_response(exc)}
+    except Exception:  # pragma: no cover - defensive guard
         logger.exception("Unexpected error while describing table")
-        wrapped = MCPBigQueryError(str(exc), code="DESCRIBE_TABLE_ERROR")
+        wrapped = MCPBigQueryError(
+            "An internal error occurred while describing the table. Check server logs for details.",
+            code="DESCRIBE_TABLE_ERROR",
+        )
         return {"error": format_error_response(wrapped)}
 
 
@@ -130,6 +136,7 @@ async def _describe_table_impl(request: DescribeTableRequest) -> dict[str, Any]:
         "project": project,
         "table_type": table.table_type,
         "schema": schema,
+        "summary": f"Schema for {project}.{request.dataset_id}.{request.table_id} retrieved.",
         "description": table.description,
         "created": serialize_timestamp(table.created),
         "modified": serialize_timestamp(table.modified),

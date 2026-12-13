@@ -63,9 +63,8 @@ Once approved:
 ### Prerequisites
 
 - Python 3.10 or higher
-- Google Cloud SDK
 - Git
-- A Google Cloud Project with BigQuery API enabled
+- For live checks only, a Google Cloud project with the BigQuery API enabled and ADC
 
 ### Setting Up Your Development Environment
 
@@ -88,7 +87,7 @@ Once approved:
    uv pip install -e ".[dev]"
    ```
 
-4. **Set up Google Cloud authentication**
+4. **Optional Google Cloud authentication for live checks**
    ```bash
    gcloud auth application-default login
    ```
@@ -96,7 +95,7 @@ Once approved:
 5. **Configure environment variables**
    ```bash
    export BQ_PROJECT="your-test-project"
-   export DEBUG=true
+   export LOG_LEVEL=DEBUG
    ```
 
 ## 💻 Development Workflow
@@ -129,10 +128,10 @@ git checkout -b feature/your-feature-name
    pytest tests/
    
    # Run specific test file
-   pytest tests/test_features.py -v
+   pytest tests/test_core.py -v
    
-   # Run with coverage
-   pytest --cov=mcp_bigquery tests/
+   # Run with coverage (pytest-cov is not in the [dev] extra — install it separately)
+   pip install pytest-cov && pytest --cov=mcp_bigquery tests/
    ```
 
 3. **Format your code**
@@ -279,7 +278,8 @@ class TestFeature:
 # Run all tests
 pytest tests/
 
-# Run with coverage report
+# Run with coverage report (install pytest-cov first; it's not in the [dev] extra)
+pip install pytest-cov
 pytest --cov=mcp_bigquery --cov-report=html tests/
 
 # Run specific test markers
@@ -310,12 +310,9 @@ We use Semantic Versioning (SemVer):
 
 ### Creating a Release
 
-1. Update version in `src/mcp_bigquery/__init__.py`
-2. Update version in `pyproject.toml`
-3. Update CHANGELOG.md
-4. Create release notes
-5. Tag the release: `git tag v0.x.x`
-6. Push tags: `git push --tags`
+1. Update the version in `pyproject.toml`, `src/mcp_bigquery/__init__.py`, `server.json` (including its package version) and `mcpb/manifest.json`. Refresh `uv.lock`.
+2. Update `CHANGELOG.md` and follow the [development checks](docs/development.md).
+3. After merging, push the matching `vX.Y.Z` tag. The release workflow builds the distributions and MCPB, creates a GitHub Release and publishes Python packages via PyPI Trusted Publishing.
 
 ## 🤝 Code Review Process
 

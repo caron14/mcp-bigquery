@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.caron14/mcp-bigquery",
+  "title": "mcp-bigquery",
+  "description": "Safe BigQuery exploration for AI assistants: SQL validation and dry-run cost estimates. Never executes queries, never incurs charges.",
+  "version": "0.8.0",
+  "websiteUrl": "https://caron14.github.io/mcp-bigquery/",
+  "repository": {
+    "url": "https://github.com/caron14/mcp-bigquery",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "mcp-bigquery",
+      "version": "0.8.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

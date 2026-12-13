@@ -23,14 +23,24 @@ class TestBasics:
         assert extract_error_location("No location") is None
 
     def test_build_query_parameters(self):
+        # v0.8.0: JSON types are preserved (str->STRING, int->INT64).
         params = {"name": "Alice", "age": 30}
         result = build_query_parameters(params)
         assert len(result) == 2
-        assert all(param.type_ == "STRING" for param in result)
+        by_name = {p.name: p for p in result}
+        assert by_name["name"].type_ == "STRING"
+        assert by_name["age"].type_ == "INT64"
 
     @pytest.mark.asyncio
     async def test_list_tools(self):
-        tools = await handle_list_tools()
+        from mcp_bigquery.config import Config, reset_config, set_config
+
+        # v0.8.0: preview is hidden from the tool list while disabled.
+        set_config(Config(project_id="test-project", enable_preview=True))
+        try:
+            tools = await handle_list_tools()
+        finally:
+            reset_config()
         tool_names = {tool.name for tool in tools}
         assert len(tool_names) == 9
         assert "bq_validate_sql" in tool_names
@@ -38,6 +48,11 @@ class TestBasics:
         assert "bq_extract_dependencies" in tool_names
         assert "bq_validate_query_syntax" in tool_names
         assert "bq_preview_table" in tool_names
+        # Every tool declares read-only annotations for host auto-approval.
+        for tool in tools:
+            assert tool.annotations is not None
+            assert tool.annotations.readOnlyHint is True
+            assert tool.annotations.destructiveHint is False
 
 
 class TestSQLAnalyzer:

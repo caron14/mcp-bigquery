@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from google.api_core.exceptions import GoogleAPIError
 from google.cloud.exceptions import NotFound
 
 from ..clients import get_bigquery_client
@@ -100,8 +101,9 @@ async def list_tables(
     project_id: str | None = None,
     max_results: int | None = None,
     table_type_filter: list[str] | None = None,
+    detail: bool = False,
 ) -> dict[str, Any]:
-    """List tables in a dataset."""
+    """List tables in a dataset; lightweight listing unless detail=True."""
     try:
         request = validate_request(
             ListTablesRequest,
@@ -110,6 +112,7 @@ async def list_tables(
                 "project_id": project_id,
                 "max_results": max_results,
                 "table_type_filter": table_type_filter,
+                "detail": detail,
             },
         )
     except MCPBigQueryError as exc:
@@ -119,9 +122,14 @@ async def list_tables(
         return await _list_tables_impl(request)
     except MCPBigQueryError as exc:
         return {"error": format_error_response(exc)}
-    except Exception as exc:  # pragma: no cover - defensive guard
+    except GoogleAPIError as exc:
+        return {"error": format_error_response(exc)}
+    except Exception:  # pragma: no cover - defensive guard
         logger.exception("Unexpected error while listing tables")
-        wrapped = MCPBigQueryError(str(exc), code="LIST_TABLES_ERROR")
+        wrapped = MCPBigQueryError(
+            "An internal error occurred while listing tables. Check server logs for details.",
+            code="LIST_TABLES_ERROR",
+        )
         return {"error": format_error_response(wrapped)}
 
 
@@ -129,49 +137,71 @@ async def _list_tables_impl(request: ListTablesRequest) -> dict[str, Any]:
     client = get_bigquery_client(project_id=request.project_id)
     project = request.project_id or client.project
 
+    allowed_types = set(request.table_type_filter) if request.table_type_filter else None
+
     try:
         list_kwargs: dict[str, Any] = {"dataset": f"{project}.{request.dataset_id}"}
-        if request.max_results is not None:
-            list_kwargs["max_results"] = request.max_results
+        if request.max_results is not None and not allowed_types:
+            list_kwargs["max_results"] = request.max_results + 1
 
         iterator = client.list_tables(**list_kwargs)
     except NotFound as exc:
         raise DatasetNotFoundError(request.dataset_id, project) from exc
 
-    allowed_types = set(request.table_type_filter) if request.table_type_filter else None
     tables: list[dict[str, Any]] = []
+    truncated = False
 
     for table in iterator:
-        try:
-            table_ref = client.get_table(table.reference)
-        except NotFound as exc:
-            raise TableNotFoundError(table.table_id, request.dataset_id, project) from exc
-
-        table_type = table_ref.table_type
-        if allowed_types and table_type not in allowed_types:
+        list_type = getattr(table, "table_type", None)
+        if allowed_types and list_type is not None and list_type not in allowed_types:
             continue
 
-        partitioning = partitioning_overview(table_ref)
-        clustering = clustering_fields(table_ref)
+        if request.max_results is not None and len(tables) >= request.max_results:
+            if not allowed_types or list_type is not None:
+                truncated = True
+                break
 
-        table_info: dict[str, Any] = {
-            "table_id": table.table_id,
-            "dataset_id": table.dataset_id,
-            "project": table.project,
-            "table_type": table_type,
-            "created": serialize_timestamp(table_ref.created),
-            "modified": serialize_timestamp(table_ref.modified),
-            "description": table_ref.description,
-            "labels": table_ref.labels or {},
-            "num_bytes": getattr(table_ref, "num_bytes", None),
-            "num_rows": getattr(table_ref, "num_rows", None),
-            "location": table_ref.location,
-        }
-
-        if partitioning:
-            table_info["partitioning"] = partitioning
-        if clustering:
-            table_info["clustering_fields"] = clustering
+        if request.detail:
+            # Full metadata (this is the old N+1 behaviour, now opt-in).
+            try:
+                table_ref = client.get_table(table.reference)
+            except NotFound as exc:
+                raise TableNotFoundError(table.table_id, request.dataset_id, project) from exc
+            table_type = table_ref.table_type
+            if allowed_types and table_type not in allowed_types:
+                continue
+            if request.max_results is not None and len(tables) >= request.max_results:
+                truncated = True
+                break
+            partitioning = partitioning_overview(table_ref)
+            clustering = clustering_fields(table_ref)
+            table_info: dict[str, Any] = {
+                "table_id": table.table_id,
+                "dataset_id": table.dataset_id,
+                "project": table.project,
+                "table_type": table_type,
+                "created": serialize_timestamp(table_ref.created),
+                "modified": serialize_timestamp(table_ref.modified),
+                "description": table_ref.description,
+                "labels": table_ref.labels or {},
+                "num_bytes": getattr(table_ref, "num_bytes", None),
+                "num_rows": getattr(table_ref, "num_rows", None),
+                "location": table_ref.location,
+            }
+            if partitioning:
+                table_info["partitioning"] = partitioning
+            if clustering:
+                table_info["clustering_fields"] = clustering
+        else:
+            # Lightweight listing from the list item alone (fast, no N+1).
+            table_info = {
+                "table_id": table.table_id,
+                "dataset_id": getattr(table, "dataset_id", request.dataset_id),
+                "project": getattr(table, "project", project),
+                "table_type": list_type,
+                "num_bytes": getattr(table, "num_bytes", None),
+                "num_rows": getattr(table, "num_rows", None),
+            }
 
         tables.append(table_info)
 
@@ -180,12 +210,23 @@ async def _list_tables_impl(request: ListTablesRequest) -> dict[str, Any]:
         "project": project,
         "table_count": len(tables),
         "tables": tables,
+        "truncated": truncated,
+        "detail": request.detail,
+        "summary": (
+            f"Found {len(tables)} table(s) in {project}.{request.dataset_id}"
+            + (
+                ""
+                if request.detail
+                else " (lightweight listing; use detail=true for full metadata)"
+            )
+            + "."
+        ),
     }
 
 
 async def get_table_info(
     table_id: str,
-    dataset_id: str,
+    dataset_id: str | None = None,
     project_id: str | None = None,
 ) -> dict[str, Any]:
     """Return comprehensive metadata for a table."""
@@ -201,9 +242,14 @@ async def get_table_info(
         return await _get_table_info_impl(request)
     except MCPBigQueryError as exc:
         return {"error": format_error_response(exc)}
-    except Exception as exc:  # pragma: no cover - defensive guard
+    except GoogleAPIError as exc:
+        return {"error": format_error_response(exc)}
+    except Exception:  # pragma: no cover - defensive guard
         logger.exception("Unexpected error while fetching table info")
-        wrapped = MCPBigQueryError(str(exc), code="GET_TABLE_INFO_ERROR")
+        wrapped = MCPBigQueryError(
+            "An internal error occurred while fetching table info. Check server logs for details.",
+            code="GET_TABLE_INFO_ERROR",
+        )
         return {"error": format_error_response(wrapped)}
 
 
@@ -221,6 +267,7 @@ async def _get_table_info_impl(request: GetTableInfoRequest) -> dict[str, Any]:
         "dataset_id": request.dataset_id,
         "project": project,
         "full_table_id": f"{project}.{request.dataset_id}.{request.table_id}",
+        "summary": f"Metadata for {project}.{request.dataset_id}.{request.table_id} retrieved.",
         "table_type": table.table_type,
         "created": serialize_timestamp(table.created),
         "modified": serialize_timestamp(table.modified),
